@@ -23,8 +23,14 @@ once: give the job ~16 GB of RAM and a few minutes.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
+
+# UNI2-h comes from the Hugging Face cache (README, step 3). Online, a gated
+# repo answers 401 to a container that cannot see the login token, even when
+# the weights are cached. Read before huggingface_hub is first imported.
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 import torch
 

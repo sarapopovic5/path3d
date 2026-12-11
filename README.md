@@ -77,6 +77,8 @@ P3HOME=$HOME/path3d-home
 mkdir -p $P3HOME && chmod 700 $P3HOME
 ```
 
+A dedicated folder keeps the rest of `$HOME` out of the container. `P3HOME=$HOME` also works, and reuses a Hugging Face login already made there. Either way, the downloads below and the run's settings file must use the same `P3HOME`: the jobs read the models from that folder's cache and never from the internet.
+
 Then, from the checkout root on a login node, log in and download everything the jobs need. **Compute nodes run the model steps offline**, so anything missing from the cache makes a job fail.
 
 ```bash
@@ -388,13 +390,16 @@ python scripts/run_full.py --manifest manifest.csv --out run_out \
 
 The segmentation model is UNI2-h with a DPT decoder trained on top; the encoder is frozen in training. UNI2-h's licence does not allow redistributing its weights, so the repository ships only the decoder, `src/path3d/models/dpt_v2_decoder.pt` (54 MB). At load time the encoder is rebuilt from the Hugging Face cache and checked against a fingerprint of the exact weights the decoder was trained on; a mismatch stops the run rather than segmenting with the wrong encoder.
 
-A newly trained model is turned into a decoder the same way:
+A newly trained model is turned into a decoder the same way. On Nibi it runs inside the image, from the checkout root, in an interactive job with about 16 GB of memory (`salloc --account=<def-xxx> --time=0:30:00 --mem=16G`):
 
 ```bash
-python scripts/make_dpt_decoder.py dpt_new.pt src/path3d/models/dpt_v2_decoder.pt
+module load apptainer
+apptainer run -C -W $SLURM_TMPDIR -B /project -B /scratch --home $P3HOME --pwd "$(pwd -P)" \
+    --env PYTHONPATH="$(pwd -P)/src" path3d.sif \
+    scripts/make_dpt_decoder.py dpt_new.pt src/path3d/models/dpt_v2_decoder.pt
 ```
 
-The script refuses unless every encoder weight in the full checkpoint equals UNI2-h's published weights, then checks that the full and rebuilt models give identical output. It needs about 16 GB of RAM and UNI2-h in the Hugging Face cache, so on Nibi it runs inside the image in a short CPU job. A full checkpoint can also be used as it is, by setting `DPT_CKPT` in the settings file.
+`$P3HOME` is the container home from step 3, which must hold UNI2-h in its cache. The script refuses unless every encoder weight in the full checkpoint equals UNI2-h's published weights, then checks that the full and rebuilt models give identical output, and prints each check as it passes. A full checkpoint can also be used as it is, by setting `DPT_CKPT` in the settings file.
 
 ## Adding a tissue type
 
