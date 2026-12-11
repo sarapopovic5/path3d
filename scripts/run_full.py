@@ -7,19 +7,21 @@ an untracked env file (see ``scripts/slurm/hpc.env.example``).
 
 In one process, interactively::
 
-    python scripts/run_full.py --manifest m.csv --out run_out --seg-model dpt.pt
+    python scripts/run_full.py --manifest m.csv --out run_out
 
-or on Slurm as three chained jobs, with the GPU work split over an array::
+or on Slurm as chained jobs, with the GPU work split over an array::
 
-    bash scripts/slurm/submit_all.sh local/hpc.env
+    bash scripts/slurm/submit_all.sh my_run.env
 
-which runs ``--stage register``, then ``--stage sections`` once per array
-task, then ``--stage volume``. Later stages take the manifest and section
-spacing from what ``register`` recorded in --out. With NICHES=1 it also runs
-``--stage niches`` (a second GPU array, beside ``sections``) and
-``--stage niches-volume``; in one process, ``--niches`` does the same.
+which, for RUN=tissue, runs ``--stage register``, then ``--stage sections``
+once per array task, then ``--stage volume``. Later stages take the manifest
+and section spacing from what ``register`` recorded in --out. RUN=niches runs
+``--stage niches`` (a GPU array) and ``--stage niches-volume`` after
+``register`` instead, and RUN=both runs all five; in one process, ``--niches``
+adds the niche stages.
 
-Omit --seg-model to skip segmentation inference entirely.
+Segmentation uses --seg-model, else the decoder shipped in path3d/models/;
+without either it is skipped.
 """
 
 # Enabled before any heavy import so a native crash (libvips, OpenSlide, CUDA)
@@ -58,7 +60,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--seg-model",
         default=_env_default("DPT_CKPT"),
-        help="DPT decoder checkpoint. Omit to skip segmentation. Env: DPT_CKPT",
+        help="DPT segmentation checkpoint, full or decoder-only. Env: DPT_CKPT "
+        "(default: the decoder shipped in path3d/models/, when present; "
+        "segmentation is skipped without either)",
     )
     parser.add_argument(
         "--tissue-type",
@@ -247,10 +251,16 @@ def main(argv: list[str] | None = None) -> int:
             sys.exit(f"manifest not found: {manifest}")
 
     seg_model = None
-    if args.seg_model and args.stage in ("all", "sections"):
-        seg_model = Path(args.seg_model).expanduser()
-        if not seg_model.is_file():
-            sys.exit(f"segmentation checkpoint not found: {seg_model}")
+    if args.stage in ("all", "sections"):
+        if args.seg_model:
+            seg_model = Path(args.seg_model).expanduser()
+            if not seg_model.is_file():
+                sys.exit(f"segmentation checkpoint not found: {seg_model}")
+        else:
+            from path3d.segmentation import DEFAULT_DPT_DECODER
+
+            if DEFAULT_DPT_DECODER.is_file():
+                seg_model = DEFAULT_DPT_DECODER
 
     output_dir = Path(args.out).expanduser()
     output_dir.mkdir(parents=True, exist_ok=True)

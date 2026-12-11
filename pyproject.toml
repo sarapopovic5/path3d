@@ -128,9 +128,10 @@ Issues = "https://github.com/sarapopovic5/path3d/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/path3d"]
-# The niche classifier is the only non-code asset that must ship in the wheel;
-# path3d.niches.predict resolves it relative to its own __file__.
-artifacts = ["src/path3d/niches/models/*.joblib"]
+# Non-code assets that ship in the wheel, each resolved relative to its
+# module's __file__: the niche classifier (path3d.niches.predict) and the
+# decoder-only DPT checkpoint (path3d.segmentation.DEFAULT_DPT_DECODER).
+artifacts = ["src/path3d/niches/models/*.joblib", "src/path3d/models/*.pt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
