@@ -36,13 +36,20 @@ UNI2-h weights are gated (CC-BY-NC). Each user must run::
     huggingface-cli login
 
 and request access at https://huggingface.co/MahmoodLab/UNI2-h once.
-The trained *decoder* checkpoint (~5 MB) is freely shareable -- users working
-on similar tissue can load a pre-trained decoder and skip training entirely.
+
+The encoder is frozen in training, so a trained model is UNI2-h plus its
+decoder. A decoder-only checkpoint (``save_dpt_decoder``, ~54 MB) holds just
+the decoder and a fingerprint of the encoder it was trained on; loading it
+rebuilds the encoder from the Hugging Face cache and refuses if the
+fingerprint differs. That is the checkpoint the package ships
+(``DEFAULT_DPT_DECODER``): UNI2-h's licence does not allow redistributing its
+weights, and a full checkpoint is ~2.7 GB.
 """
 
 from __future__ import annotations
 
 import gc
+import hashlib
 import os
 import tempfile
 from pathlib import Path
@@ -73,6 +80,11 @@ _DPT_CHANNELS    = 256                    # DPT decoder feature dim; must stay 2
                                            # segmentation_helpers/segmentation_base.py's
                                            # _FPN_CHANNELS, which existing dpt_best.pt
                                            # checkpoints were trained with
+
+# The DPT decoder shipped with the package (see save_dpt_decoder). Absent from
+# a checkout until it has been made from a full checkpoint.
+DEFAULT_DPT_DECODER = Path(__file__).parent / 'models' / 'dpt_v2_decoder.pt'
+_DECODER_FORMAT = 'path3d-dpt-decoder-v1'
 
 
 # Internal transforms
@@ -467,27 +479,133 @@ def save_dpt_model(model: nn.Module, path: str | Path) -> None:
     )
 
 
+def encoder_fingerprint(state_dict: dict[str, torch.Tensor]) -> str:
+    """SHA-256 over an encoder's weights: every key, dtype, shape and byte.
+
+    Identifies exactly which encoder a decoder was trained on, so a
+    decoder-only checkpoint can refuse an encoder that differs in any weight.
+    """
+    h = hashlib.sha256()
+    for key in sorted(state_dict):
+        t = state_dict[key].detach().cpu().contiguous()
+        h.update(f'{key}|{t.dtype}|{tuple(t.shape)}|'.encode())
+        h.update(t.view(torch.uint8).numpy().tobytes())
+    return h.hexdigest()
+
+
+def _uni2_state_dict() -> dict[str, torch.Tensor]:
+    """UNI2-h's published weights, from the Hugging Face cache."""
+    path = huggingface_hub.hf_hub_download(repo_id=_UNI2_REPO_ID, filename='pytorch_model.bin')
+    return torch.load(path, map_location='cpu', weights_only=True)
+
+
+def save_dpt_decoder(full_checkpoint: str | Path, out_path: str | Path) -> dict:
+    """Write the decoder of a full DPT checkpoint on its own.
+
+    A full checkpoint (``save_dpt_model``) stores the UNI2-h encoder too. When
+    the encoder was frozen in training, those weights are exactly UNI2-h's
+    published ones, so they can be dropped and rebuilt from Hugging Face at
+    load time. This checks that first, weight by weight, and refuses if any
+    differs: a fine-tuned encoder cannot be rebuilt that way.
+
+    The file records the encoder's fingerprint (``encoder_fingerprint``);
+    ``load_dpt_model`` checks the encoder it rebuilds against it.
+
+    Args:
+        full_checkpoint: .pt file written by save_dpt_model().
+        out_path: where to write the decoder-only checkpoint.
+
+    Returns:
+        Summary: ``num_classes``, ``n_decoder_tensors``, ``encoder_sha256``.
+
+    Raises:
+        ValueError: the checkpoint's encoder is not UNI2-h's published
+            weights, or holds keys the decoder format cannot place.
+    """
+    payload = torch.load(full_checkpoint, map_location='cpu', weights_only=True)
+    state = payload['state_dict']
+    encoder = {k[len('encoder.'):]: v for k, v in state.items() if k.startswith('encoder.')}
+    decoder = {k: v for k, v in state.items() if k.startswith('decoder.')}
+    other = sorted(set(state) - {f'encoder.{k}' for k in encoder} - set(decoder))
+    if other:
+        raise ValueError(f'checkpoint has keys outside encoder./decoder.: {other[:5]}')
+
+    published = _uni2_state_dict()
+    if set(encoder) != set(published):
+        missing = sorted(set(published) - set(encoder))[:5]
+        extra = sorted(set(encoder) - set(published))[:5]
+        raise ValueError(
+            f'checkpoint encoder keys differ from UNI2-h: missing {missing}, extra {extra}'
+        )
+    changed = [k for k in sorted(published) if not torch.equal(encoder[k], published[k])]
+    if changed:
+        raise ValueError(
+            f'{len(changed)} encoder tensors differ from UNI2-h (e.g. {changed[:3]}): '
+            'the encoder was fine-tuned, so the decoder cannot be used without it'
+        )
+
+    fingerprint = encoder_fingerprint(published)
+    torch.save(
+        {
+            'format': _DECODER_FORMAT,
+            'state_dict': decoder,
+            'num_classes': payload.get('num_classes'),
+            'encoder_repo': _UNI2_REPO_ID,
+            'encoder_sha256': fingerprint,
+        },
+        out_path,
+    )
+    return {
+        'num_classes': payload.get('num_classes'),
+        'n_decoder_tensors': len(decoder),
+        'encoder_sha256': fingerprint,
+    }
+
+
 def load_dpt_model(path: str | Path, num_classes: int) -> nn.Module:
     """Load a saved DPT segmentation model.
 
+    Takes either a full checkpoint (``save_dpt_model``) or a decoder-only one
+    (``save_dpt_decoder``). For a decoder-only checkpoint the encoder is
+    UNI2-h from the Hugging Face cache, and it must match the fingerprint the
+    decoder was saved with.
+
     Args:
-        path: .pt file written by save_dpt_model().
+        path: .pt file written by save_dpt_model() or save_dpt_decoder().
         num_classes: must match the value used when the model was trained.
 
     Returns:
         DPTSegmentationModel with loaded weights, in eval mode, on CPU.
 
     Raises:
-        ValueError: if the saved num_classes does not match the requested value.
+        ValueError: the saved num_classes does not match the requested value,
+            or the rebuilt encoder is not the one the decoder was trained on.
     """
     payload = torch.load(path, map_location='cpu', weights_only=True)
-    saved_n = payload.get('num_classes', num_classes)
+    saved_n = payload.get('num_classes') or num_classes
     if saved_n != num_classes:
         raise ValueError(
             f'num_classes mismatch: file has {saved_n}, caller passed {num_classes}',
         )
     model = DPTSegmentationModel(num_classes=saved_n)
-    model.load_state_dict(payload['state_dict'])
+
+    if payload.get('format') == _DECODER_FORMAT:
+        found = encoder_fingerprint(model.encoder.state_dict())
+        if found != payload['encoder_sha256']:
+            raise ValueError(
+                f'{path} was trained on a different encoder than the {_UNI2_REPO_ID} '
+                f'weights in the Hugging Face cache (fingerprint {found[:12]}, '
+                f'expected {payload["encoder_sha256"][:12]})'
+            )
+        missing, unexpected = model.load_state_dict(payload['state_dict'], strict=False)
+        missing = [k for k in missing if not k.startswith('encoder.')]
+        if missing or unexpected:
+            raise ValueError(
+                f'{path} does not fit the DPT decoder: missing {missing[:5]}, '
+                f'unexpected {list(unexpected)[:5]}'
+            )
+    else:
+        model.load_state_dict(payload['state_dict'])
     model.eval()
     return model
 

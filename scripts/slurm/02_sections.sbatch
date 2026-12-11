@@ -17,5 +17,8 @@ source "$REPO/scripts/slurm/common.sh"
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-<unset>}"
 nvidia-smi -L || true
 
-p3d --stage sections --seg-model "$DPT_CKPT" \
+# Without DPT_CKPT, run_full.py uses the decoder shipped in the checkout.
+seg=()
+[[ -n ${DPT_CKPT:-} ]] && seg=(--seg-model "$DPT_CKPT")
+p3d --stage sections ${seg[@]+"${seg[@]}"} \
     --task-index "$SLURM_ARRAY_TASK_ID" --n-tasks "$N_TASKS"

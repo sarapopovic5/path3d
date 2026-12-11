@@ -2,6 +2,8 @@
 # Put ad-hoc experiments, personal test scripts, and machine-specific paths here.
 scratch/
 local/
+# Run settings files (README, step 5) hold account names and paths
+/*.env
 
 # ─── Data and model artifacts ─────────────────────────────────────────────────
 *.czi
@@ -11,6 +13,8 @@ local/
 *.mrxs
 *.zarr/
 *.pt
+# ...except the shipped decoder-only DPT checkpoint (scripts/make_dpt_decoder.py)
+!src/path3d/models/dpt_v2_decoder.pt
 *.pth
 *.ckpt
 manifest*.csv
