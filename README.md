@@ -6,8 +6,8 @@ Based on the original [CODA](https://github.com/ashleylk/CODA) pipeline (Kiemen 
 
 A run takes a stack of whole-slide images, one section per file, registers the sections to one another, and builds a 3D volume from them. Two kinds of volume can be built from the same registration; a run produces either or both (see [Which run](#which-run)).
 
-- [Which run](#which-run): the tissue volume and the niche volume
-- [Running on Nibi](#running-on-nibi): from a fresh account to a finished volume
+- [Which run](#which-run): the full tissue volume and the cell neighbourhoods volume
+- [Running on Nibi](#running-on-nibi): instructions for setting up and running the pipeline on Nibi cluster
 - [Outputs](#outputs): what every file is
 - [Installing on a desktop](#installing-on-a-desktop): for viewing and development
 - [Acknowledgements](#acknowledgements)
@@ -46,7 +46,7 @@ The trained segmentation and niche models ship with the repository. The checkout
 ### 1. Get the code
 
 ```bash
-cd ~/projects/<def-xxx>/$USER
+cd ~/projects/<def-xxx>/active/<your-folder>
 git clone git@github.com:sarapopovic5/path3d.git
 cd path3d
 ```
@@ -123,17 +123,17 @@ Its structure, with the values to fill in:
 RUN=tissue                               # tissue, niches or both (see "Which run")
 
 ACCOUNT=def-xxx                          # the allocation
-REPO=/project/<def-xxx>/<user>/path3d    # the checkout
+REPO=/project/<def-xxx>/<your-folder>/path3d    # the checkout
 SIF=$REPO/path3d.sif                     # the image from step 2
 P3HOME=$HOME/path3d-home                 # the container home from step 3
 
 MANIFEST=/project/.../manifest.csv       # from step 4
 OUTDIR=$SCRATCH/path3d_runs/<run name>   # a new, empty folder for every run
 
-SECTION_THICKNESS_UM=4                   # how the block was cut (below)
+SECTION_THICKNESS_UM=4                   # how the block was cut (see below)
 SAMPLING_INTERVAL=2
 
-N_TASKS=10                               # how many GPU jobs share the sections (below)
+N_TASKS=10                               # how many GPU jobs share the sections (see below)
 ```
 
 The template has a few more settings, each commented; their defaults rarely need changing.
@@ -146,6 +146,8 @@ These two numbers set the distance between consecutive sections in z, and with i
 - `SAMPLING_INTERVAL`: every how many cut sections one was stained and scanned. `1` means every section; `2` means every second one, the others having gone to other stains or been discarded.
 
 The spacing is their product. For 4 µm sections with every second one stained, `SECTION_THICKNESS_UM=4` and `SAMPLING_INTERVAL=2` put consecutive manifest rows 8 µm apart, and the volume is built from 8 µm voxels. Sections that were never imaged are handled by the manifest's `section_number` column (step 4), not by these settings. The registration job records both values, and every later job reads them from that record.
+
+Caveat: CODA validated its quantification with 12 µm between analyzed sections (every third 4 µm section): skipping up to two sections kept the error in 3D cell counts and tissue composition below 5% (Kiemen et al., 2022). The same paper renders a structure at 48 and 96 µm spacing to illustrate how detail is lost as spacing grows. path3d has been run at 8 µm and has not been tested at wider spacing. Wider spacing still captures large-scale structure, but small structures can fall between sections, so lesion counts, shapes and connectivity, and cell density estimates become less reliable as spacing increases. 
 
 #### Choosing `N_TASKS`
 
@@ -418,7 +420,7 @@ Tests that need real slides take the path at runtime and skip without it — no 
 
 ## Acknowledgements
 
-path3d builds on the following work. Please cite the relevant papers when using it.
+path3d builds on the following work: 
 
 **Method**
 
@@ -426,7 +428,7 @@ path3d builds on the following work. Please cite the relevant papers when using 
 
 **Models**
 
-- **UNI / UNI2-h**, the encoder under both models: Chen, R. J. et al. Towards a general-purpose foundation model for computational pathology. *Nature Medicine* 30, 850–862 (2024). [huggingface.co/MahmoodLab/UNI2-h](https://huggingface.co/MahmoodLab/UNI2-h)
+- **UNI / UNI2-h**, the encoder under both models, frozen weights: Chen, R. J. et al. Towards a general-purpose foundation model for computational pathology. *Nature Medicine* 30, 850–862 (2024). [huggingface.co/MahmoodLab/UNI2-h](https://huggingface.co/MahmoodLab/UNI2-h)
 - **DPT**, the segmentation decoder's architecture: Ranftl, R., Bochkovskiy, A. & Koltun, V. Vision Transformers for Dense Prediction. *ICCV* (2021).
 - **Cellpose**, nuclear detection with the Cellpose-SAM model: Stringer, C. et al. Cellpose: a generalist algorithm for cellular segmentation. *Nature Methods* 18, 100–106 (2021); Pachitariu, M., Rariden, M. & Stringer, C. Cellpose-SAM: superhuman generalization for cellular segmentation. *bioRxiv* (2025). [github.com/MouseLand/cellpose](https://github.com/MouseLand/cellpose)
 - **Tissue neighbourhood model**: Cook Lab; see the [model card](docs/niches/MODEL_CARD.md).
