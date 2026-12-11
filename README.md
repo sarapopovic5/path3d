@@ -16,7 +16,7 @@ A run takes a stack of whole-slide images, one section per file, registers the s
 
 ## Which run
 
-| | Tissue volume | Niche volume |
+| | Tissue volume | Cell neighbourhoods volume |
 |---|---|---|
 | **Labels each voxel as** | A tissue class: epithelium, stroma, red blood cells, intraluminal secretion (or background) | A tissue neighbourhood: epithelium, immune, stroma, acellular |
 | **Model** | DPT decoder on UNI2-h, trained on annotated H&E | Classifier on UNI2-h embeddings, trained against Xenium spatial transcriptomics |
